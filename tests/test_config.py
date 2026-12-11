@@ -7,7 +7,7 @@ from beta_blocker.config import Settings, Style, load_settings, save_settings
 
 def test_roundtrip(tmp_path):
     path = tmp_path / "config.json"
-    s = Settings(classes=frozenset({"FEET_EXPOSED"}), style=Style(kind="stripes", sticker="⭐"), fps=7)
+    s = Settings(classes=frozenset({"FEET_EXPOSED"}), style=Style(kind="glitch", sticker="NOPE"), fps=7)
     save_settings(s, path)
     loaded, existed = load_settings(path)
     assert existed
@@ -45,3 +45,11 @@ def test_proxy_settings_roundtrip():
     again = Settings.from_json(s.to_json())
     assert (again.proxy_port, again.fail_open, again.ignore_hosts) == (9000, True, ["bank\\.com"])
     assert Settings().censor_video is True
+
+
+def test_pre_redesign_styles_are_migrated(tmp_path):
+    path = tmp_path / "config.json"
+    for old, new in (("pixelate", "mosaic"), ("blur", "scanline"), ("sticker", "stamp"), ("solid", "redact")):
+        path.write_text(json.dumps({"style": {"kind": old}}))
+        s, _ = load_settings(path)
+        assert s.style.kind == new

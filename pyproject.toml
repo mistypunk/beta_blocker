@@ -27,5 +27,8 @@ beta-blocker-screen = "beta_blocker.app:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+beta_blocker = ["assets/*.png", "assets/fonts/*.ttf", "assets/fonts/*.txt"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

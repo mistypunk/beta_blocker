@@ -24,6 +24,26 @@ EXCLUDED_QT = [
 ]
 
 
+def make_icons(out_dir: Path) -> Path:
+    """Render the β mark into .ico/.png files for the executable. Returns the icon path."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QGuiApplication, QImageWriter
+
+    from beta_blocker.theme import render_mark
+
+    _app = QGuiApplication.instance() or QGuiApplication([])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    png = out_dir / "beta-blocker.png"
+    render_mark(256).save(str(png))
+    ico = out_dir / "beta-blocker.ico"
+    writer = QImageWriter(str(ico), b"ico")
+    if not writer.write(render_mark(256)):
+        return png
+    return ico
+
+
 def main() -> None:
     is_windows = sys.platform == "win32"
     name = "BetaBlocker" if is_windows else "beta-blocker"
@@ -36,8 +56,10 @@ def main() -> None:
         "--distpath", str(ROOT / "dist"),
         "--workpath", str(ROOT / "build"),
         "--specpath", str(ROOT / "build"),
-        # The NudeNet model ships as package data.
+        # The NudeNet model ships as package data; fonts and images are ours.
         "--collect-data", "nudenet",
+        "--collect-data", "beta_blocker",
+        "--icon", str(make_icons(ROOT / "build" / "icons")),
         # mitmproxy loads addons/certs/protocols dynamically. ffmpeg must be installed separately.
         "--collect-all", "mitmproxy",
         "--collect-all", "mitmproxy_rs",

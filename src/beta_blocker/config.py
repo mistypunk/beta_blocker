@@ -13,8 +13,11 @@ from censor_core import DEFAULT_CENSOR_CLASSES, LABELS
 
 log = logging.getLogger(__name__)
 
-STYLE_KINDS = ("solid", "pixelate", "blur", "stripes", "sticker")
+STYLE_KINDS = ("redact", "mosaic", "scanline", "glitch", "ascii", "stamp")
 SHAPES = ("rect", "rounded", "ellipse")
+LEGACY_STYLE_KINDS = {"solid": "redact", "pixelate": "mosaic", "blur": "scanline",
+                      "stripes": "redact", "sticker": "stamp"}
+"""Styles from before the brand redesign, mapped to their closest replacement on load."""
 
 # (group title, [(label, display name), ...]) in UI order. Covers every model label.
 CLASS_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
@@ -52,15 +55,16 @@ EXPOSED_CLASSES = frozenset(label for label in LABELS if label.endswith("_EXPOSE
 
 @dataclass
 class Style:
-    kind: str = "pixelate"
-    shape: str = "rounded"
-    color: str = "#111111"
-    """Fill color (solid, sticker background) and first stripe color."""
-    color2: str = "#f5c518"
-    """Second stripe color."""
+    kind: str = "redact"
+    shape: str = "rect"
+    color: str = "#07070a"
+    """Base color: the block fill (redact) and the ink on the stamp."""
+    color2: str = "#ff2e93"
+    """Accent color: borders, tint, the stamp background."""
     block_size: int = 18
-    """Mosaic cell size in pixels (pixelate) or blur strength (blur)."""
-    sticker: str = "🍑"
+    """Strength: mosaic cell size, blur amount, glitch intensity, ASCII cell size."""
+    sticker: str = "BLOCKED"
+    """Text under the β on the stamp style."""
 
 
 @dataclass
@@ -116,6 +120,7 @@ class Settings:
         if isinstance(data.get("style"), dict):
             style_keys = {f.name for f in fields(Style)}
             s.style = Style(**{k: v for k, v in data["style"].items() if k in style_keys})
+        s.style.kind = LEGACY_STYLE_KINDS.get(s.style.kind, s.style.kind)
         if s.style.kind not in STYLE_KINDS:
             s.style.kind = Style.kind
         if s.style.shape not in SHAPES:

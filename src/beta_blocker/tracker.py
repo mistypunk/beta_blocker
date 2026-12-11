@@ -330,7 +330,13 @@ class RegionTracker:
                 target = (rect[0] + dx, rect[1] + dy, rect[2], rect[3])
                 if match.clip is not None and _crosses(target, match.clip, tolerance=8):
                     match.clip = None  # the detector sees content on the cut side: wrong edge
-                match.rect = ease_toward(match.rect, target, self.shrink_rate)
+                if match.speed() < MOVING_SPEED:
+                    # At rest: absorb detector jitter with inertia.
+                    match.rect = ease_toward(match.rect, target, self.shrink_rate)
+                else:
+                    # Moving: tracking already moves it smoothly; easing would stretch the
+                    # block along the motion, so take the (motion-compensated) detection.
+                    match.rect = target
                 match.label = det.label
                 match.last_detected = match.last_tracked = now
                 match.flat_since = None
