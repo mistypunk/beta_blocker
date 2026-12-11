@@ -87,6 +87,8 @@ class Settings:
 
     # --- proxy mode (media is censored in transit instead of on screen) ---
     proxy_port: int = 8899
+    screen_enabled: bool = False
+    """Also censor the screen itself (overlay), independent of the proxy. Opt-in."""
     proxy_enabled: bool = True
     """Proxy mode master switch. Off: the redirect is removed and nothing is inspected."""
     transparent_port: int = 8898

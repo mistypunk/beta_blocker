@@ -26,7 +26,9 @@ scripts/install-desktop.sh              # opcional: entrada "Beta Blocker" no me
 beta-blocker --install-ca               # confiar na CA (ou: sudo trust anchor --store <pem>)
 ```
 
-Depois, rode `beta-blocker` quando quiser. Ele fica só como ícone na bandeja (clique esquerdo ou direito abre o menu: Settings, Pause, **Quit**). Enquanto está aberto, o HTTP/HTTPS da máquina inteira passa pelo proxy, então **qualquer navegador/app** é coberto sem opção de proxy. Ao dar Quit, o redirecionamento é desligado e a internet volta ao normal. Nada sobe no boot.
+Depois, rode `beta-blocker` quando quiser. Na janela (e no menu da bandeja) há dois interruptores independentes: **Proxy on** (censura de imagens/vídeos em trânsito; desligado, o redirecionamento é removido e nada é inspecionado) e **Screen** (censura direto na tela com o overlay, em qualquer programa; começa desligado). Ambos valem na hora e ficam salvos.
+
+ Ele fica só como ícone na bandeja (clique esquerdo ou direito abre o menu: Settings, Pause, **Quit**). Enquanto está aberto, o HTTP/HTTPS da máquina inteira passa pelo proxy, então **qualquer navegador/app** é coberto sem opção de proxy. Ao dar Quit, o redirecionamento é desligado e a internet volta ao normal. Nada sobe no boot.
 
 - Você só percebe o app quando ele censura algo: uma notificação de desktop (`notify-send`, no máximo uma a cada 10 s) diz de quais sites.
 - O redirecionamento é feito por um helper de root (`/usr/local/lib/beta-blocker/fw-helper`) com um watchdog: se o app travar ou for morto, as regras são removidas em ~1 s. Não há como ficar sem internet por causa do proxy parado.

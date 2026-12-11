@@ -17,17 +17,19 @@ def app_icon(paused: bool = False) -> QIcon:
 
 class Tray:
     def __init__(self, qt_app: QApplication, window, paused: bool, on_pause: Callable[[bool], None],
-                 enabled: bool = True, on_enabled: Callable[[bool], None] | None = None):
+                 toggles: list[tuple[str, str, bool, Callable[[bool], None]]] | None = None):
+        """`toggles`: extra checkable menu entries as (key, label, checked, callback)."""
         theme.ensure_applied()
         self.icon = QSystemTrayIcon(theme.tray_icon(paused))
         self.icon.setToolTip("Beta Blocker")
         menu = QMenu()
         menu.addAction("Settings…", lambda: self._show(window))
-        self.enabled_action = None
-        if on_enabled is not None:
-            self.enabled_action = QAction("Proxy on", menu, checkable=True, checked=enabled)
-            self.enabled_action.toggled.connect(on_enabled)
-            menu.addAction(self.enabled_action)
+        self.toggle_actions: dict[str, QAction] = {}
+        for key, label, checked, callback in toggles or []:
+            action = QAction(label, menu, checkable=True, checked=checked)
+            action.toggled.connect(callback)
+            menu.addAction(action)
+            self.toggle_actions[key] = action
         self.pause_action = QAction("Pause", menu, checkable=True, checked=paused)
         self.pause_action.toggled.connect(on_pause)
         menu.addAction(self.pause_action)
@@ -52,9 +54,10 @@ class Tray:
         window.raise_()
         window.activateWindow()
 
-    def update_enabled(self, enabled: bool) -> None:
-        if self.enabled_action is not None and self.enabled_action.isChecked() != enabled:
-            self.enabled_action.setChecked(enabled)
+    def update_toggle(self, key: str, checked: bool) -> None:
+        action = self.toggle_actions.get(key)
+        if action is not None and action.isChecked() != checked:
+            action.setChecked(checked)
 
     def update_paused(self, paused: bool) -> None:
         self.icon.setIcon(theme.tray_icon(paused))
@@ -63,7 +66,7 @@ class Tray:
             self.pause_action.setChecked(paused)
 
 
-def make_tray(qt_app, window, paused: bool, on_pause, enabled: bool = True, on_enabled=None) -> Tray | None:
+def make_tray(qt_app, window, paused: bool, on_pause, toggles=None) -> Tray | None:
     if not QSystemTrayIcon.isSystemTrayAvailable():
         return None
-    return Tray(qt_app, window, paused, on_pause, enabled, on_enabled)
+    return Tray(qt_app, window, paused, on_pause, toggles)

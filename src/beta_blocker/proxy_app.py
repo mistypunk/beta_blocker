@@ -146,6 +146,7 @@ def run_ui(settings: Settings, censor: MediaCensor, args: argparse.Namespace,
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
+    from .screen import ScreenCensor
     from .settings_window import SettingsWindow
     from .tray import app_icon, make_tray
 
@@ -164,31 +165,59 @@ def run_ui(settings: Settings, censor: MediaCensor, args: argparse.Namespace,
     window = SettingsWindow(settings, None, quit_on_close=False, info=describe(settings, bool(switch and switch.allowed)))
     window.setWindowIcon(app_icon())
 
+    screen = ScreenCensor(qt_app, censor.engine)
+
+    def sync_controls() -> None:
+        cur = state["settings"]
+        window.set_enabled(cur.proxy_enabled)
+        window.set_screen(cur.screen_enabled)
+        tray = tray_holder.get("tray")
+        if tray is not None:
+            tray.update_toggle("proxy", cur.proxy_enabled)
+            tray.update_toggle("screen", cur.screen_enabled)
+
     def apply(new: Settings) -> None:
-        if switch is not None and new.proxy_enabled != state["settings"].proxy_enabled \
-                and not switch.set(new.proxy_enabled):
-            # The firewall refused: keep the previous state and tell the UI/tray.
-            new.proxy_enabled = state["settings"].proxy_enabled
-            QTimer.singleShot(0, lambda: (window.set_enabled(new.proxy_enabled),
-                                          tray_holder["tray"].update_enabled(new.proxy_enabled)
-                                          if "tray" in tray_holder else None))
+        old = state["settings"]
+        failed = False
+        if new.proxy_enabled != old.proxy_enabled and switch is not None and not switch.set(new.proxy_enabled):
+            new.proxy_enabled, failed = old.proxy_enabled, True  # the firewall refused: keep the old state
+        if new.screen_enabled != old.screen_enabled:
+            if new.screen_enabled:
+                if not screen.start(new):
+                    log.error("could not start screen censoring (no usable monitor?)")
+                    new.screen_enabled, failed = False, True
+            else:
+                screen.stop()
+        elif screen.running:
+            screen.apply(new)
         state["settings"] = new
         censor.apply_settings(new)
         tray = tray_holder.get("tray")
         if tray is not None:
             tray.update_paused(new.paused)
-            tray.update_enabled(new.proxy_enabled)
+        if failed:
+            QTimer.singleShot(0, sync_controls)
+        else:
+            sync_controls()
         save_timer.start()
 
     window.settings_changed.connect(apply)
     window.quit_requested.connect(qt_app.quit)
 
-    tray = make_tray(qt_app, window, settings.paused, window.set_paused,
-                     settings.proxy_enabled, window.set_enabled)
+    tray = make_tray(qt_app, window, settings.paused, window.set_paused, [
+        ("proxy", "Proxy on", settings.proxy_enabled, window.set_enabled),
+        ("screen", "Screen censoring", settings.screen_enabled, window.set_screen),
+    ])
     if tray is not None:
         tray_holder["tray"] = tray
     else:
         window._quit_on_close = True
+
+    if settings.screen_enabled and not screen.start(settings):
+        log.error("could not start screen censoring (no usable monitor?)")
+        state["settings"].screen_enabled = False
+        sync_controls()
+    qt_app.aboutToQuit.connect(screen.stop)
 
     def flush() -> None:
         if save_timer.isActive():

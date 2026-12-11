@@ -103,3 +103,16 @@ def test_status_pill_follows_state(qapp):
     win.set_paused(False)
     win._set_classes(frozenset())
     assert win._pill.text() == "IDLE"
+
+
+def test_screen_switch_in_window(qapp):
+    win = SettingsWindow(Settings(), None, quit_on_close=False)
+    seen = []
+    win.settings_changed.connect(seen.append)
+    assert Settings().screen_enabled is False
+    win.set_screen(True)
+    assert seen[-1].screen_enabled is True
+    win.set_enabled(False)
+    assert "screen only" in win._status.text()
+    win.set_screen(False)
+    assert "Everything is off" in win._status.text()

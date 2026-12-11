@@ -200,8 +200,12 @@ class SettingsWindow(QWidget):
         self._enabled = QCheckBox("Proxy on")
         self._enabled.setToolTip("Off: web traffic is no longer routed through the proxy at all.")
         self._enabled.toggled.connect(self._on_enabled)
+        self._screen = QCheckBox("Screen")
+        self._screen.setToolTip("Also cover nudity directly on the screen (overlay), in any program.")
+        self._screen.toggled.connect(self._on_screen)
         if self._proxy_mode:
             header.addWidget(self._enabled)
+            header.addWidget(self._screen)
         header.addWidget(self._pause)
         root.addLayout(header)
         if info:
@@ -412,6 +416,7 @@ class SettingsWindow(QWidget):
         self._pause.setChecked(s.paused)
         self._pause.setText("Resume" if s.paused else "Pause")
         self._enabled.setChecked(s.proxy_enabled)
+        self._screen.setChecked(s.screen_enabled)
         self._refresh_style_widgets()
         self._refresh_status()
 
@@ -462,6 +467,16 @@ class SettingsWindow(QWidget):
         self._settings.proxy_enabled = on
         self._emit()
 
+    def _on_screen(self, on: bool) -> None:
+        if self._loading:
+            return
+        self._settings.screen_enabled = on
+        self._emit()
+
+    def set_screen(self, on: bool) -> None:
+        if self._screen.isChecked() != on:
+            self._screen.setChecked(on)
+
     def set_enabled(self, on: bool) -> None:
         """Sync with the tray toggle."""
         if self._enabled.isChecked() != on:
@@ -490,8 +505,10 @@ class SettingsWindow(QWidget):
         where = "in transit" if self._proxy_mode else (
             f"on {len(s.monitors) if s.monitors else len(self._monitor_boxes)} monitor"
             f"{'' if (len(s.monitors) if s.monitors else len(self._monitor_boxes)) == 1 else 's'}")
-        if self._proxy_mode and not s.proxy_enabled:
-            state, text = "idle", "Proxy is off. Web traffic is not being inspected."
+        if self._proxy_mode and not s.proxy_enabled and not s.screen_enabled:
+            state, text = "idle", "Everything is off. Turn on the proxy or the screen overlay."
+        elif self._proxy_mode and not s.proxy_enabled:
+            state, text = "armed", f"Covering {n} part{'s' if n != 1 else ''} on screen only. Saved."
         elif s.paused:
             state, text = "paused", "Paused. Nothing is covered."
         elif not s.classes:
