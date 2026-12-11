@@ -83,6 +83,10 @@ class Settings:
 
     # --- proxy mode (media is censored in transit instead of on screen) ---
     proxy_port: int = 8899
+    proxy_enabled: bool = True
+    """Proxy mode master switch. Off: the redirect is removed and nothing is inspected."""
+    transparent_port: int = 8898
+    """Port for firewall-redirected traffic (`--transparent`)."""
     fail_open: bool = False
     """If a picture or video cannot be analyzed: True lets the original through, False blocks it."""
     censor_video: bool = True

@@ -17,6 +17,19 @@ from .media import MediaCensor
 log = logging.getLogger(__name__)
 
 
+def _ipv6_loopback_available() -> bool:
+    import socket
+
+    if not socket.has_ipv6:
+        return False
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+            s.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
 def confdir() -> Path:
     """Where mitmproxy keeps the CA key and certificate."""
     return config_path().parent / "mitm"
@@ -31,19 +44,26 @@ class ProxyServer:
 
     def __init__(self, censor: MediaCensor, port: int, host: str = "127.0.0.1",
                  ignore_hosts: list[str] | None = None, conf: Path | None = None,
-                 ssl_insecure: bool = False):
+                 ssl_insecure: bool = False, transparent_port: int | None = None,
+                 extra_options: dict | None = None, on_censored=None, on_notice=None):
         self.censor = censor
         self.host = host
         self.port = port
         self.ignore_hosts = list(ignore_hosts or [])
         self.conf = conf or confdir()
         self.ssl_insecure = ssl_insecure
-        self.addon = BetaBlockerAddon(censor)
+        self.transparent_port = transparent_port
+        self.extra_options = extra_options or {}
+        self.addon = BetaBlockerAddon(censor, on_censored, on_notice, self.ignore_hosts,
+                                      self.conf.parent / "passthrough.txt")
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._master: DumpMaster | None = None
         self._ready = threading.Event()
         self._error: BaseException | None = None
+        self._stopping = False
+        self.died = threading.Event()
+        """Set if the proxy stops on its own (not through `stop()`)."""
 
     def start(self, timeout: float = 20.0) -> None:
         self.conf.mkdir(parents=True, exist_ok=True)
@@ -60,8 +80,18 @@ class ProxyServer:
             self._loop = asyncio.get_running_loop()
             opts = options.Options(listen_host=self.host, listen_port=self.port,
                                    confdir=str(self.conf), ignore_hosts=self.ignore_hosts,
-                                   ssl_insecure=self.ssl_insecure)
+                                   ssl_insecure=self.ssl_insecure, **self.extra_options)
+            if self.transparent_port:
+                # The regular listener stays; firewall-redirected traffic arrives on these.
+                modes = [f"regular@{self.host}:{self.port}",
+                         f"transparent@127.0.0.1:{self.transparent_port}"]
+                if _ipv6_loopback_available():
+                    modes.append(f"transparent@::1:{self.transparent_port}")
+                opts.update(mode=modes)
             self._master = DumpMaster(opts, with_termlog=False, with_dumper=False)
+            # Redirected connections carry the machine's own (possibly global IPv6) address as the
+            # source; the default would kill them. We only listen on loopback, so this is safe.
+            self._master.options.update(block_global=False)
             self._master.addons.add(self.addon)
             runner = asyncio.create_task(self._master.run())
             # Wait for the listener to come up (or the master to die) before reporting ready.
@@ -83,6 +113,8 @@ class ProxyServer:
             self._error = self._error or exc
         finally:
             self._ready.set()
+            if not self._stopping:
+                self.died.set()
 
     def _listening(self) -> bool:
         try:
@@ -92,7 +124,11 @@ class ProxyServer:
             return False
 
     def stop(self) -> None:
+        self._stopping = True
         if self._loop is not None and self._master is not None:
-            self._loop.call_soon_threadsafe(self._master.shutdown)
+            try:
+                self._loop.call_soon_threadsafe(self._master.shutdown)
+            except RuntimeError:  # loop already closed: the proxy is gone
+                pass
         if self._thread is not None:
             self._thread.join(5)

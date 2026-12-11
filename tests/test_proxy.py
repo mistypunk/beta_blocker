@@ -301,3 +301,61 @@ def test_https_image_is_censored_with_trusted_ca(tmp_path):
     finally:
         proxy.stop()
         origin.shutdown()
+
+
+def test_non_media_is_streamed_not_buffered(stack):
+    base, opener, mc, proxy = stack
+    big = b"x" * (3 * 1024 * 1024)
+    Origin.files["/big.bin"] = (big, "application/zip")
+    assert opener.open(base + "/big.bin", timeout=30).read() == big
+
+
+@pytest.mark.skipif(not shutil.which("openssl"), reason="openssl not installed")
+def test_host_whose_client_rejects_our_ca_is_passed_through_afterwards(tmp_path):
+    import ssl
+
+    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out",
+                    str(crt), "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+                   check=True, capture_output=True)
+    origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Origin)
+    sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sctx.load_cert_chain(crt, key)
+    origin.socket = sctx.wrap_socket(origin.socket, server_side=True)
+    threading.Thread(target=origin.serve_forever, daemon=True).start()
+    data = cv2.imencode(".jpg", photo())[1].tobytes()
+    Origin.files = {"/s.jpg": (data, "image/jpeg")}
+
+    notices = []
+    proxy = ProxyServer(MediaCensor(StubEngine([BOX]), settings()), free_port(), conf=tmp_path / "mitm" / "x",
+                        ssl_insecure=True, on_notice=notices.append)
+    proxy.start()
+    try:
+        # This client trusts only the origin's own certificate (like Node with a bundled CA list).
+        ctx = ssl.create_default_context(cafile=str(crt))
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"https": f"http://127.0.0.1:{proxy.port}"}),
+            urllib.request.HTTPSHandler(context=ctx))
+        url = f"https://localhost:{origin.server_port}/s.jpg"
+        with pytest.raises(Exception):
+            opener.open(url, timeout=20)  # first attempt: the forged certificate is rejected
+        r = opener.open(url, timeout=20)  # retry: the host is no longer intercepted
+        assert r.read() == data
+        assert "localhost" in proxy.addon.learned and notices
+        assert (tmp_path / "mitm" / "passthrough.txt").read_text().strip() == "localhost"
+    finally:
+        proxy.stop()
+        origin.shutdown()
+
+
+def test_notifier_batches_events_into_one_message():
+    import time
+
+    from beta_blocker.proxy.notify import Notifier
+
+    sent = []
+    n = Notifier(interval=0.2, send=lambda t, b: sent.append(b))
+    for host, kind in [("a.com", "image"), ("a.com", "image"), ("b.com", "video")]:
+        n.censored(host, kind)
+    time.sleep(0.6)
+    assert len(sent) == 1 and "3 item(s)" in sent[0] and "a.com" in sent[0] and "1 video" in sent[0]

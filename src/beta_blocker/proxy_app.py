@@ -17,7 +17,9 @@ from censor_core import CensorEngine
 
 from . import __version__
 from .config import Settings, config_path, load_settings, save_settings
+from .proxy import firewall
 from .proxy.media import MediaCensor
+from .proxy.notify import Notifier
 from .proxy.server import ProxyServer, ca_cert_path
 from .proxy.system import SystemProxy, install_ca
 
@@ -26,7 +28,6 @@ log = logging.getLogger("beta_blocker")
 # The engine reports everything above this score; the user's sensitivity filters further.
 ENGINE_MIN_SCORE = 0.15
 
-
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="beta-blocker",
                                 description="Local proxy that censors nudity in images and videos.")
@@ -34,6 +35,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--headless", action="store_true", help="run only the proxy, without the tray/UI")
     p.add_argument("--system-proxy", action="store_true",
                    help="also set the OS proxy while running (Windows, GNOME); restored on exit")
+    p.add_argument("--no-redirect", action="store_true",
+                   help="do not redirect the machine's web traffic to the proxy (Linux; the redirect is "
+                        "on by default once `scripts/transparent.sh install` was run)")
+    p.add_argument("--no-notify", action="store_true", help="no desktop notification when something is censored")
     p.add_argument("--install-ca", action="store_true", help="trust the proxy CA for this user and exit")
     p.add_argument("--print-ca", action="store_true", help="print the CA certificate path and exit")
     p.add_argument("--settings", action="store_true", help="open the settings window on start")
@@ -57,15 +62,21 @@ class _NoEngine:
         return []
 
 
-def start_proxy(settings: Settings) -> tuple[ProxyServer, MediaCensor]:
+def start_proxy(settings: Settings, transparent: bool = False, notify: bool = False) -> tuple[ProxyServer, MediaCensor]:
     engine = CensorEngine(score_threshold=ENGINE_MIN_SCORE, classes=None)
     censor = MediaCensor(engine, settings)
-    server = ProxyServer(censor, settings.proxy_port, ignore_hosts=settings.ignore_hosts)
+    notifier = Notifier() if notify else None
+    server = ProxyServer(censor, settings.proxy_port, ignore_hosts=settings.ignore_hosts,
+                         transparent_port=settings.transparent_port if transparent else None,
+                         on_censored=notifier.censored if notifier else None,
+                         on_notice=notifier.notice if notifier else None)
     server.start()
     return server, censor
 
 
-def describe(settings: Settings) -> str:
+def describe(settings: Settings, redirect: bool = False) -> str:
+    if redirect:
+        return f"Running in the background: all web traffic goes through the proxy. CA: {ca_cert_path()}"
     return (f"Proxy 127.0.0.1:{settings.proxy_port} · CA: {ca_cert_path()}\n"
             "Point your apps at this HTTP/HTTPS proxy and trust the CA (see --install-ca).")
 
@@ -86,19 +97,30 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     log.info("settings: %s", config_path())
+    redirect = firewall.available() and not args.no_redirect
+    if redirect and not firewall.in_group():
+        firewall.reexec_in_group(sys.argv[1:] if argv is None else argv)
+        if not firewall.in_group():
+            log.error("cannot run in group %r; starting without the redirect", firewall.GROUP)
+            redirect = False
     try:
-        server, censor = start_proxy(settings)
+        server, censor = start_proxy(settings, redirect, notify=not args.no_notify)
     except RuntimeError as exc:
         log.error("%s (is port %d in use? try --port)", exc, settings.proxy_port)
         return 1
     if not existed or args.port:
         save_settings(settings)
 
+    switch = firewall.Redirect(redirect)
+    if not switch.set(settings.proxy_enabled):
+        log.error("could not enable the redirect; the proxy only serves apps configured to use it")
+        switch.allowed = False
     sysproxy = SystemProxy("127.0.0.1", settings.proxy_port)
     if args.system_proxy and not sysproxy.enable():
         log.warning("cannot set the system proxy on this platform; configure it manually")
 
     def shutdown() -> None:
+        switch.close()  # first: nothing may be sent to a proxy that is going away
         sysproxy.disable()
         server.stop()
 
@@ -108,14 +130,19 @@ def main(argv: list[str] | None = None) -> int:
             stop = threading.Event()
             signal.signal(signal.SIGINT, lambda *_: stop.set())
             signal.signal(signal.SIGTERM, lambda *_: stop.set())
-            stop.wait()
+            while not stop.wait(0.5):
+                if server.died.is_set():
+                    log.error("the proxy stopped unexpectedly; shutting down")
+                    return 1
             return 0
-        return run_ui(settings, censor, args)
+        return run_ui(settings, censor, args, switch, server)
     finally:
         shutdown()
 
 
-def run_ui(settings: Settings, censor: MediaCensor, args: argparse.Namespace) -> int:
+def run_ui(settings: Settings, censor: MediaCensor, args: argparse.Namespace,
+           switch: firewall.Redirect | None = None,
+           server: ProxyServer | None = None) -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
@@ -134,21 +161,30 @@ def run_ui(settings: Settings, censor: MediaCensor, args: argparse.Namespace) ->
     save_timer.timeout.connect(lambda: save_settings(state["settings"]))
 
     tray_holder: dict = {}
-    window = SettingsWindow(settings, None, quit_on_close=False, info=describe(settings))
+    window = SettingsWindow(settings, None, quit_on_close=False, info=describe(settings, bool(switch and switch.allowed)))
     window.setWindowIcon(app_icon())
 
     def apply(new: Settings) -> None:
+        if switch is not None and new.proxy_enabled != state["settings"].proxy_enabled \
+                and not switch.set(new.proxy_enabled):
+            # The firewall refused: keep the previous state and tell the UI/tray.
+            new.proxy_enabled = state["settings"].proxy_enabled
+            QTimer.singleShot(0, lambda: (window.set_enabled(new.proxy_enabled),
+                                          tray_holder["tray"].update_enabled(new.proxy_enabled)
+                                          if "tray" in tray_holder else None))
         state["settings"] = new
         censor.apply_settings(new)
         tray = tray_holder.get("tray")
         if tray is not None:
             tray.update_paused(new.paused)
+            tray.update_enabled(new.proxy_enabled)
         save_timer.start()
 
     window.settings_changed.connect(apply)
     window.quit_requested.connect(qt_app.quit)
 
-    tray = make_tray(qt_app, window, settings.paused, window.set_paused)
+    tray = make_tray(qt_app, window, settings.paused, window.set_paused,
+                     settings.proxy_enabled, window.set_enabled)
     if tray is not None:
         tray_holder["tray"] = tray
     else:
@@ -166,7 +202,12 @@ def run_ui(settings: Settings, censor: MediaCensor, args: argparse.Namespace) ->
     signal.signal(signal.SIGINT, lambda *_: qt_app.quit())
     signal.signal(signal.SIGTERM, lambda *_: qt_app.quit())
     heartbeat = QTimer()
-    heartbeat.timeout.connect(lambda: None)
+    def check_proxy() -> None:
+        if server is not None and server.died.is_set():
+            log.error("the proxy stopped unexpectedly; quitting")
+            qt_app.quit()
+
+    heartbeat.timeout.connect(check_proxy)
     heartbeat.start(200)
     return qt_app.exec()
 

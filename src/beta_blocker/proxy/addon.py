@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from pathlib import Path
 
-from mitmproxy import http
+from mitmproxy import ctx, http
 
-from .media import MediaCensor, MediaError, classify
+from .media import GENERIC_TYPES, MediaCensor, MediaError, classify
 
 log = logging.getLogger(__name__)
 
@@ -21,11 +22,76 @@ def _wants_media(flow: http.HTTPFlow) -> bool:
     return dest in ("image", "video") or bool(MEDIA_EXT.search(flow.request.path))
 
 
+# Hosts that are never decrypted (the tools we are used with pin or bundle their own CAs).
+DEFAULT_PASSTHROUGH = [r"(^|\.)anthropic\.com:", r"(^|\.)claude\.ai:"]
+# A generic (octet-stream) body is only buffered for analysis up to this size.
+GENERIC_BUFFER_LIMIT = 32 * 1024 * 1024
+
+
 class BetaBlockerAddon:
-    def __init__(self, censor: MediaCensor):
+    """Censors media; streams everything else untouched; stops decrypting hosts whose client
+    rejects our CA (`learned_file` keeps that list across restarts)."""
+
+    def __init__(self, censor: MediaCensor, on_censored=None, on_notice=None,
+                 base_ignore: list[str] | None = None, learned_file: Path | None = None):
         self.censor = censor
+        self.on_censored = on_censored  # callable(host, kind) when a file was altered
+        self.on_notice = on_notice  # callable(text) for things the user should know
         self.blocked = 0
         self.censored = 0
+        self.base_ignore = list(DEFAULT_PASSTHROUGH) + list(base_ignore or [])
+        self.learned_file = learned_file
+        self.learned: set[str] = set()
+        if learned_file and learned_file.exists():
+            self.learned = {h.strip() for h in learned_file.read_text().splitlines() if h.strip()}
+
+    # ------------------------------------------------------------------ passthrough
+
+    def ignore_patterns(self) -> list[str]:
+        return self.base_ignore + [rf"^{re.escape(h)}:" for h in sorted(self.learned)]
+
+    def load(self, loader) -> None:  # called when the addon is added
+        ctx.options.update(ignore_hosts=self.ignore_patterns())
+
+    def tls_failed_client(self, data) -> None:
+        err = str(getattr(data.conn, "error", "") or "")
+        if "does not trust" not in err:  # only certificate rejections, not aborted preconnects
+            return
+        host = data.context.client.sni or (data.context.server.address or (None,))[0]
+        if not host or host in self.learned:
+            return
+        self.learned.add(host)
+        ctx.options.update(ignore_hosts=self.ignore_patterns())
+        if self.learned_file:
+            try:
+                self.learned_file.parent.mkdir(parents=True, exist_ok=True)
+                self.learned_file.write_text("\n".join(sorted(self.learned)) + "\n")
+            except OSError:
+                log.warning("could not save %s", self.learned_file)
+        log.warning("client rejects our certificate for %s: no longer inspecting that host", host)
+        if self.on_notice:
+            self.on_notice(f"{host} is not being inspected: the app does not trust the Beta Blocker certificate.")
+
+    # ------------------------------------------------------------------ headers: stream non-media
+
+    def responseheaders(self, flow: http.HTTPFlow) -> None:
+        resp = flow.response
+        ctype = resp.headers.get("Content-Type", "")
+        kind = classify(ctype)
+        try:
+            length = int(resp.headers.get("Content-Length", ""))
+        except ValueError:
+            length = None
+        if kind is None:
+            generic = ctype.split(";")[0].strip().lower() in GENERIC_TYPES
+            if not generic or length is None or length > GENERIC_BUFFER_LIMIT:
+                resp.stream = True  # not something we analyze: do not buffer it
+            return
+        if kind == "video" and length is not None and length > self.censor.settings().max_video_mb * 1024 * 1024:
+            if self.censor.settings().fail_open or not self.censor.active():
+                resp.stream = True
+            else:
+                self._unavailable(flow, "video too large")
 
     # ------------------------------------------------------------------ request side
 
@@ -47,7 +113,7 @@ class BetaBlockerAddon:
 
     async def response(self, flow: http.HTTPFlow) -> None:
         resp = flow.response
-        if resp is None or resp.status_code not in (200, 206) or self.censor.settings().paused:
+        if resp is None or resp.status_code not in (200, 206) or not self.censor.active():
             return
         ctype = resp.headers.get("Content-Type", "")
         if resp.stream:
@@ -77,6 +143,8 @@ class BetaBlockerAddon:
                 return  # nothing to cover and nobody asked for a slice: leave the response alone
         else:
             self.censored += 1
+            if self.on_censored:
+                self.on_censored(flow.request.host, kind)
         self._finish(flow, data, new_type)
 
     def _unavailable(self, flow: http.HTTPFlow, reason: str) -> None:

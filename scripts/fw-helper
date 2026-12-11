@@ -1,0 +1,61 @@
+#!/bin/sh
+# Root helper for Beta Blocker. Installed as /usr/local/lib/beta-blocker/fw-helper (root-owned) and
+# callable through sudo without a password ONLY as:   fw-helper up <pid>   |   fw-helper down
+#
+# up <pid>: redirect TCP 80/443 of every process outside group `beta-blocker` to the proxy and block
+#           QUIC. A watchdog removes the rules as soon as <pid> (the app) is gone, even if it crashed.
+# down:     remove the rules and the watchdog.
+set -eu
+
+GROUP=beta-blocker
+TABLE=beta_blocker
+PORT=8898
+PIDFILE=/run/beta-blocker-watchdog.pid
+NFT=$(command -v nft)
+
+stop_watchdog() {
+  if [ -f "$PIDFILE" ]; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    rm -f "$PIDFILE"
+  fi
+}
+
+case "${1:-}" in
+  up)
+    PID="${2:-}"
+    case "$PID" in ''|*[!0-9]*) echo "usage: fw-helper up <pid>" >&2; exit 2 ;; esac
+    kill -0 "$PID" 2>/dev/null || { echo "process $PID does not exist" >&2; exit 1; }
+    GID=$(getent group "$GROUP" | cut -d: -f3)
+    [ -n "$GID" ] || { echo "group $GROUP missing" >&2; exit 1; }
+    stop_watchdog
+    "$NFT" delete table inet "$TABLE" 2>/dev/null || true
+    "$NFT" -f - <<RULES
+table inet $TABLE {
+  chain redirect_web {
+    type nat hook output priority -100; policy accept;
+    meta skgid $GID return
+    ip daddr 127.0.0.0/8 return
+    ip6 daddr ::1 return
+    tcp dport { 80, 443 } redirect to :$PORT
+  }
+  chain block_quic {
+    type filter hook output priority 0; policy accept;
+    meta skgid $GID return
+    # Browsers fall back from QUIC (UDP 443) to TCP, which we can intercept.
+    udp dport 443 reject
+  }
+}
+RULES
+    setsid sh -c "while kill -0 $PID 2>/dev/null; do sleep 1; done; $NFT delete table inet $TABLE 2>/dev/null; rm -f $PIDFILE" \
+      >/dev/null 2>&1 </dev/null &
+    echo $! > "$PIDFILE"
+    ;;
+  down)
+    stop_watchdog
+    "$NFT" delete table inet "$TABLE" 2>/dev/null || true
+    ;;
+  *)
+    echo "usage: fw-helper up <pid> | down" >&2
+    exit 2
+    ;;
+esac

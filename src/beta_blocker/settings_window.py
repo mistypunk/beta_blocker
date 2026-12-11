@@ -168,6 +168,11 @@ class SettingsWindow(QWidget):
         header.addWidget(title)
         header.addSpacing(10)
         header.addWidget(self._status, 1)
+        self._enabled = QCheckBox("Proxy on")
+        self._enabled.setToolTip("Off: web traffic is no longer routed through the proxy at all.")
+        self._enabled.toggled.connect(self._on_enabled)
+        if self._proxy_mode:
+            header.addWidget(self._enabled)
         header.addWidget(self._pause)
         root.addLayout(header)
         if info:
@@ -361,6 +366,7 @@ class SettingsWindow(QWidget):
             self._video.setChecked(s.censor_video)
         self._pause.setChecked(s.paused)
         self._pause.setText("Resume" if s.paused else "Pause")
+        self._enabled.setChecked(s.proxy_enabled)
         self._refresh_style_widgets()
         self._refresh_status()
 
@@ -405,6 +411,17 @@ class SettingsWindow(QWidget):
             s.monitors = None if len(chosen) == len(self._monitor_boxes) else chosen
         self._emit()
 
+    def _on_enabled(self, on: bool) -> None:
+        if self._loading:
+            return
+        self._settings.proxy_enabled = on
+        self._emit()
+
+    def set_enabled(self, on: bool) -> None:
+        """Sync with the tray toggle."""
+        if self._enabled.isChecked() != on:
+            self._enabled.setChecked(on)
+
     def _on_pause(self, paused: bool) -> None:
         self._pause.setText("Resume" if paused else "Pause")
         if self._loading:
@@ -422,7 +439,9 @@ class SettingsWindow(QWidget):
 
     def _refresh_status(self) -> None:
         s = self._settings
-        if s.paused:
+        if self._proxy_mode and not s.proxy_enabled:
+            text = "Proxy off"
+        elif s.paused:
             text = "Paused"
         elif not s.classes:
             text = "Nothing selected to censor"

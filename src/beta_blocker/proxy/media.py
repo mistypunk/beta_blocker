@@ -162,6 +162,10 @@ class MediaCensor:
         with self._lock:
             self._settings = copy.deepcopy(settings)
 
+    def active(self) -> bool:
+        s = self.settings()
+        return s.proxy_enabled and not s.paused
+
     def settings(self) -> Settings:
         with self._lock:
             return self._settings

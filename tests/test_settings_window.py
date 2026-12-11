@@ -55,3 +55,41 @@ def test_proxy_mode_has_proxy_options_and_no_monitors(qapp):
     win._video.setChecked(False)
     assert seen[-1].fail_open is True and seen[-1].censor_video is False
     assert seen[-1].monitors is None
+
+
+def test_proxy_switch_in_window_and_tray_sync(qapp):
+    from beta_blocker.tray import Tray
+
+    win = SettingsWindow(Settings(), None, quit_on_close=False)
+    seen = []
+    win.settings_changed.connect(seen.append)
+    win.set_enabled(False)
+    assert seen[-1].proxy_enabled is False and win._status.text() == "Proxy off"
+    win.set_enabled(True)
+    assert seen[-1].proxy_enabled is True
+
+
+def test_redirect_switch_logic(monkeypatch):
+    from beta_blocker.proxy import firewall
+
+    calls = []
+    monkeypatch.setattr(firewall, "enable", lambda: calls.append("up") or True)
+    monkeypatch.setattr(firewall, "disable", lambda: calls.append("down") or True)
+    sw = firewall.Redirect(True)
+    assert sw.set(True) and sw.set(True) and sw.set(False) and sw.set(False)
+    assert calls == ["up", "down"]
+    monkeypatch.setattr(firewall, "enable", lambda: False)
+    assert sw.set(True) is False and sw.active is False
+    off = firewall.Redirect(False)
+    assert off.set(True) and calls == ["up", "down"]
+
+
+def test_disabled_proxy_does_not_censor():
+    from beta_blocker.proxy.media import MediaCensor
+
+    mc = MediaCensor(object(), Settings(proxy_enabled=False))
+    assert not mc.active()
+    mc.apply_settings(Settings(proxy_enabled=True, paused=True))
+    assert not mc.active()
+    mc.apply_settings(Settings())
+    assert mc.active()

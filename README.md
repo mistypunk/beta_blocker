@@ -16,6 +16,26 @@ beta-blocker --system-proxy  # também configura o proxy do sistema enquanto rod
 2. **Confie na CA** (`--install-ca`, ou importe `~/.config/beta-blocker/mitm/mitmproxy-ca-cert.pem`). Sem isso o HTTPS dá erro de certificado. A chave dessa CA fica só na sua máquina: não a compartilhe.
 3. Imagens (JPEG, PNG, WebP, BMP) e vídeos (MP4, WebM, MOV, MKV, segmentos HLS `.ts`, GIF) são analisados com o `censor_core`; as áreas detectadas são cobertas com o estilo escolhido e o arquivo é reenviado no lugar do original. Pedidos de `Range` são atendidos a partir da cópia censurada, então dá para dar seek.
 
+### Em segundo plano, sem configurar o navegador (Linux)
+
+Configuração única (pede sudo uma vez):
+
+```bash
+sudo scripts/transparent.sh install     # grupo "beta-blocker", helper de firewall e sudo sem senha só para ele
+scripts/install-desktop.sh              # opcional: entrada "Beta Blocker" no menu de aplicativos
+beta-blocker --install-ca               # confiar na CA (ou: sudo trust anchor --store <pem>)
+```
+
+Depois, rode `beta-blocker` quando quiser. Ele fica só como ícone na bandeja (clique esquerdo ou direito abre o menu: Settings, Pause, **Quit**). Enquanto está aberto, o HTTP/HTTPS da máquina inteira passa pelo proxy, então **qualquer navegador/app** é coberto sem opção de proxy. Ao dar Quit, o redirecionamento é desligado e a internet volta ao normal. Nada sobe no boot.
+
+- Você só percebe o app quando ele censura algo: uma notificação de desktop (`notify-send`, no máximo uma a cada 10 s) diz de quais sites.
+- O redirecionamento é feito por um helper de root (`/usr/local/lib/beta-blocker/fw-helper`) com um watchdog: se o app travar ou for morto, as regras são removidas em ~1 s. Não há como ficar sem internet por causa do proxy parado.
+- O app se reinicia dentro do grupo `beta-blocker` (via `newgrp`, sem senha) porque esse grupo é isento do redirecionamento; é assim que as conexões do próprio proxy não voltam para ele. `--no-redirect` roda só como proxy comum; `--no-notify` desliga as notificações.
+- Só imagens e vídeos são alterados; o resto é repassado em streaming. Mesmo assim o HTTPS de **todos** os programas é descriptografado enquanto o app está aberto; proteja a chave `~/.config/beta-blocker/mitm/mitmproxy-ca.pem`. QUIC (UDP 443) é bloqueado para os navegadores usarem TCP.
+- Programas que recusam a CA (Node com CA embutida, apps com pinning) falham na primeira conexão; o proxy então passa a **não inspecionar aquele host** (guardado em `~/.config/beta-blocker/passthrough.txt`) e avisa por notificação. Esses hosts passam sem censura. `anthropic.com` e `claude.ai` já nascem isentos. O Firefox usa um repositório de certificados próprio: importe a CA nele, senão ele acaba em passthrough.
+- A porta do redirecionamento é fixa (8898). Para remover tudo: `sudo scripts/transparent.sh uninstall`.
+- Testado: redirecionamento + proxy transparente num namespace de rede isolado, o helper e o watchdog, a troca de grupo, o aprendizado de passthrough. Não testado: o fluxo completo com o sudoers e o grupo reais, e o ícone numa bandeja real.
+
 Limites que importam:
 
 - **Vídeo** precisa ser baixado e reprocessado inteiro antes de tocar (decodifica quadro a quadro com `ffmpeg`, que precisa estar no `PATH`, e recodifica em H.264). Funciona bem para clipes; vídeos longos demoram. Acima de `max_video_mb` (200 por padrão) o arquivo é tratado como "não analisável". Streaming adaptativo em fMP4 (DASH) não é suportado.
