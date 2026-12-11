@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -30,21 +29,23 @@ from PySide6.QtWidgets import (
 
 from censor_core import DEFAULT_CENSOR_CLASSES
 
+from . import __version__, theme
 from .config import CLASS_GROUPS, EXPOSED_CLASSES, SHAPES, STYLE_KINDS, Settings
-from .styles import make_patch, paint_region, shape_region
+from .styles import is_animated, make_patch, needs_content, paint_region, shape_region
 
 if TYPE_CHECKING:
     from .capture import Monitor
 
 STYLE_NAMES = {
-    "solid": "Solid block",
-    "pixelate": "Mosaic",
-    "blur": "Blur",
-    "stripes": "Caution stripes",
-    "sticker": "Sticker",
+    "redact": "Redact bar",
+    "mosaic": "Pink mosaic",
+    "scanline": "Scanline blur",
+    "glitch": "Glitch",
+    "ascii": "ASCII",
+    "stamp": "β Stamp",
 }
 SHAPE_NAMES = {"rect": "Square", "rounded": "Rounded", "ellipse": "Oval"}
-STICKER_PRESETS = ["🍑", "🍆", "⭐", "❤", "🙈", "CENSORED", "NOPE"]
+STAMP_PRESETS = ["BLOCKED", "REDACTED", "CENSORED", "NOPE", "NSFW"]
 
 
 def threshold_to_sensitivity(t: float) -> int:
@@ -86,12 +87,27 @@ class StylePreview(QWidget):
         self._scene_img = QImage(rgb.data, 520, 300, 3 * 520, QImage.Format.Format_RGB888).copy()
         self._style = None
         self._patch = None
+        self._tick = 0
+        self._timer = QTimer(self, interval=90)
+        self._timer.timeout.connect(self._animate)
 
     def set_style(self, style) -> None:
         self._style = copy.deepcopy(style)
+        self._render()
+        if is_animated(self._style):
+            self._timer.start()
+        else:
+            self._timer.stop()
+
+    def _render(self) -> None:
         x, y, w, h = self._area_in_scene()
-        self._patch = make_patch(self._scene[y : y + h, x : x + w], self._style)
+        self._patch = make_patch(self._scene[y : y + h, x : x + w], self._style, t=self._tick / 12)
         self.update()
+
+    def _animate(self) -> None:
+        if self.isVisible():
+            self._tick += 1
+            self._render()
 
     def _area_in_scene(self) -> tuple[int, int, int, int]:
         return 150, 60, 220, 180
@@ -100,9 +116,6 @@ class StylePreview(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         target = self.rect()
-        clip = QPainterPath()
-        clip.addRoundedRect(target.toRectF(), 10, 10)
-        p.setClipPath(clip)
         p.drawImage(target, self._scene_img)
         if self._style is None:
             return
@@ -111,6 +124,9 @@ class StylePreview(QWidget):
         area = QRect(int(x * sx), int(y * sy), int(w * sx), int(h * sy))
         p.setClipRegion(shape_region(area, self._style.shape))
         paint_region(p, area, self._style, self._patch)
+        p.setClipping(False)
+        p.setPen(QColor(theme.LINE))
+        p.drawRect(target.adjusted(0, 0, -1, -1))
 
 
 class ColorButton(QPushButton):
@@ -126,7 +142,8 @@ class ColorButton(QPushButton):
     def set_color(self, color: str) -> None:
         self._color = color
         self.setStyleSheet(
-            f"QPushButton {{ background: {color}; border: 1px solid palette(mid); border-radius: 6px; }}"
+            f"QPushButton {{ background: {color}; border: 1px solid {theme.LINE}; }}"
+            f"QPushButton:hover {{ border-color: {theme.PINK_SOFT}; }}"
         )
 
     def _pick(self) -> None:
@@ -144,8 +161,10 @@ class SettingsWindow(QWidget):
                  info: str = ""):
         """`monitors=None` selects proxy mode: no monitor/rate options, proxy options instead."""
         super().__init__()
+        theme.ensure_applied()
         self.setWindowTitle("Beta Blocker")
-        self.setMinimumWidth(760)
+        self.setWindowIcon(theme.app_icon())
+        self.setMinimumWidth(780)
         self._settings = copy.deepcopy(settings)
         self._quit_on_close = quit_on_close
         self._proxy_mode = monitors is None
@@ -157,24 +176,34 @@ class SettingsWindow(QWidget):
         root.setSpacing(12)
 
         header = QHBoxLayout()
-        title = QLabel("Beta Blocker")
-        title.setStyleSheet("font-size: 20px; font-weight: 600;")
-        self._status = QLabel()
-        self._status.setStyleSheet("color: palette(placeholder-text);")
+        header.setSpacing(10)
+        mark = QLabel()
+        mark.setPixmap(QPixmap.fromImage(theme.render_mark(64)).scaled(
+            30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        wordmark = QLabel(f'beta<span style="color:{theme.PINK}">_</span>blocker')
+        wordmark.setObjectName("wordmark")
+        version = QLabel(f"v{__version__}")
+        version.setObjectName("dim")
+        self._pill = QLabel("ARMED")
+        self._pill.setObjectName("pill")
         self._pause = QPushButton()
+        self._pause.setObjectName("primary")
         self._pause.setCheckable(True)
         self._pause.setMinimumWidth(110)
+        self._pause.setCursor(Qt.CursorShape.PointingHandCursor)
         self._pause.toggled.connect(self._on_pause)
-        header.addWidget(title)
-        header.addSpacing(10)
-        header.addWidget(self._status, 1)
+        header.addWidget(mark)
+        header.addWidget(wordmark)
+        header.addWidget(version, 0, Qt.AlignmentFlag.AlignBottom)
+        header.addStretch(1)
+        header.addWidget(self._pill)
         header.addWidget(self._pause)
         root.addLayout(header)
         if info:
             note = QLabel(info)
+            note.setObjectName("hint")
             note.setWordWrap(True)
             note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            note.setStyleSheet("color: palette(placeholder-text);")
             root.addWidget(note)
 
         columns = QHBoxLayout()
@@ -189,11 +218,11 @@ class SettingsWindow(QWidget):
         root.addLayout(columns, 1)
 
         footer = QHBoxLayout()
-        hint = QLabel("Changes apply immediately and are saved automatically.")
-        hint.setStyleSheet("color: palette(placeholder-text);")
-        quit_btn = QPushButton("Quit Beta Blocker")
+        self._status = QLabel()
+        self._status.setObjectName("hint")
+        quit_btn = QPushButton("Quit")
         quit_btn.clicked.connect(self.quit_requested.emit)
-        footer.addWidget(hint, 1)
+        footer.addWidget(self._status, 1)
         footer.addWidget(quit_btn)
         root.addLayout(footer)
 
@@ -202,14 +231,26 @@ class SettingsWindow(QWidget):
 
     # ------------------------------------------------------------------ sections
 
+    @staticmethod
+    def _section(title: str) -> tuple[QFrame, QVBoxLayout]:
+        frame = QFrame()
+        frame.setObjectName("panel")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(14, 12, 14, 14)
+        lay.setSpacing(10)
+        label = QLabel(f"// {title}")
+        label.setObjectName("section")
+        lay.addWidget(label)
+        return frame, lay
+
     def _build_classes(self) -> QWidget:
-        box = QGroupBox("What to censor")
-        outer = QVBoxLayout(box)
+        box, outer = self._section("What to censor")
 
         presets = QHBoxLayout()
+        presets.setSpacing(6)
         for text, classes in (
             ("Explicit only", DEFAULT_CENSOR_CLASSES),
-            ("All exposed skin", EXPOSED_CLASSES),
+            ("All exposed", EXPOSED_CLASSES),
             ("None", frozenset()),
         ):
             b = QPushButton(text)
@@ -224,8 +265,7 @@ class SettingsWindow(QWidget):
         self._class_boxes: dict[str, QCheckBox] = {}
         for group, items in CLASS_GROUPS:
             label = QLabel(group.upper())
-            label.setStyleSheet("font-size: 11px; font-weight: 600; letter-spacing: 1px;"
-                                " color: palette(placeholder-text); margin-top: 6px;")
+            label.setObjectName("group")
             col.addWidget(label)
             grid = QGridLayout()
             grid.setHorizontalSpacing(16)
@@ -245,8 +285,7 @@ class SettingsWindow(QWidget):
         return box
 
     def _build_style(self) -> QWidget:
-        box = QGroupBox("Censor style")
-        lay = QVBoxLayout(box)
+        box, lay = self._section("Style")
         self._preview = StylePreview()
         lay.addWidget(self._preview)
 
@@ -284,28 +323,34 @@ class SettingsWindow(QWidget):
 
         self._sticker = QComboBox()
         self._sticker.setEditable(True)
-        self._sticker.addItems(STICKER_PRESETS)
+        self._sticker.addItems(STAMP_PRESETS)
         self._sticker.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self._sticker.lineEdit().setMaxLength(16)
         self._sticker.currentTextChanged.connect(self._on_style)
-        form.addRow("Sticker", self._sticker)
+        form.addRow("Text", self._sticker)
 
         self._form = form
         lay.addLayout(form)
         return box
 
     def _build_detection(self, monitors: "list[Monitor] | None") -> QWidget:
-        box = QGroupBox("Detection")
-        form = QFormLayout(box)
+        box, lay = self._section("Detection")
+        form = QFormLayout()
+        lay.addLayout(form)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
 
         sens = QHBoxLayout()
         self._sensitivity = QSlider(Qt.Orientation.Horizontal)
         self._sensitivity.setRange(0, 100)
         self._sensitivity.valueChanged.connect(self._on_detection)
-        sens.addWidget(QLabel("Fewer false alarms"))
-        sens.addWidget(self._sensitivity, 1)
-        sens.addWidget(QLabel("Catch more"))
+        for text, stretch in (("strict", 0), (None, 1), ("loose", 0)):
+            if text is None:
+                sens.addWidget(self._sensitivity, 1)
+            else:
+                lbl = QLabel(text)
+                lbl.setObjectName("dim")
+                sens.addWidget(lbl, stretch)
+        self._sensitivity.setToolTip("Left: fewer false alarms. Right: catch more.")
         form.addRow("Sensitivity", sens)
 
         self._fps = QSpinBox()
@@ -414,23 +459,33 @@ class SettingsWindow(QWidget):
 
     def _refresh_style_widgets(self) -> None:
         kind = self._settings.style.kind
-        self._form.setRowVisible(self._block, kind in ("pixelate", "blur"))
-        self._form.setRowVisible(self._sticker, kind == "sticker")
-        self._form.setRowVisible(self._colors_row, kind != "pixelate" and kind != "blur")
-        self._color2.setVisible(kind in ("stripes", "sticker"))
+        self._form.setRowVisible(self._block, needs_content(self._settings.style))
+        self._form.setRowVisible(self._sticker, kind == "stamp")
+        # Base color only matters for the solid styles; the accent tints every style.
+        self._color.setVisible(kind in ("redact", "stamp"))
+        self._color.setToolTip("Base color")
+        self._color2.setToolTip("Accent color")
         self._preview.set_style(self._settings.style)
 
     def _refresh_status(self) -> None:
         s = self._settings
+        n = len(s.classes)
+        where = "in transit" if self._proxy_mode else (
+            f"on {len(s.monitors) if s.monitors else len(self._monitor_boxes)} monitor"
+            f"{'' if (len(s.monitors) if s.monitors else len(self._monitor_boxes)) == 1 else 's'}")
         if s.paused:
-            text = "Paused"
+            state, text = "paused", "Paused. Nothing is covered."
         elif not s.classes:
-            text = "Nothing selected to censor"
+            state, text = "idle", "Nothing selected to censor."
         elif not self._proxy_mode and s.monitors == []:
-            text = "No monitor selected"
+            state, text = "idle", "No monitor selected."
         else:
-            text = f"Protecting · {len(s.classes)} part(s)"
+            state, text = "armed", f"Covering {n} part{'s' if n != 1 else ''} {where}. Saved."
         self._status.setText(text)
+        self._pill.setText({"armed": "ARMED", "paused": "PAUSED", "idle": "IDLE"}[state])
+        self._pill.setProperty("state", state)
+        self._pill.style().unpolish(self._pill)
+        self._pill.style().polish(self._pill)
 
     def _emit(self) -> None:
         self._refresh_status()

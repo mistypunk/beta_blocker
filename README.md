@@ -22,7 +22,7 @@ Limites que importam:
 - **Falhou ao analisar** (arquivo corrompido, grande demais, formato não suportado): por padrão o arquivo é **bloqueado** (HTTP 451). Há uma opção para deixar passar.
 - Apps com *certificate pinning* (vários apps móveis/desktop, às vezes o Discord) recusam a CA; use `ignore_hosts` no `config.json` (regexes) para não interceptar esses hosts, sabendo que eles passam sem censura.
 - Só enxerga o que trafega por HTTP(S) via proxy: `data:`/`blob:` URIs, WebRTC/chamadas de vídeo e conteúdo já em cache do navegador não passam por ele (o proxy desativa o cache dos arquivos de mídia que reescreve).
-- O estilo "adesivo" com emoji vira um "X" nas imagens (o OpenCV só desenha ASCII); texto como `CENSORED` funciona.
+- No selo (β Stamp), o texto embaixo do β aceita só caracteres ASCII nas imagens do proxy (o OpenCV não desenha emoji).
 - Fora do Windows/GNOME, `--system-proxy` não faz nada; o suporte ao Windows ainda não foi testado numa máquina real.
 
 ---
@@ -54,8 +54,20 @@ Clique no ícone da bandeja para abrir as configurações. O menu dele tem Pausa
 Toda mudança vale na hora e é salva automaticamente em `~/.config/beta-blocker/config.json` (Linux) ou `%APPDATA%\beta-blocker\config.json` (Windows).
 
 - **O que censurar:** as 18 partes do corpo que o modelo reconhece, em grupos (explícito, outras partes expostas, cobertas, rostos), com atalhos "Explicit only", "All exposed skin" e "None".
-- **Estilo:** bloco sólido, mosaico, blur, faixas de "cuidado" ou adesivo (emoji ou texto, como 🍑 ou CENSORED). Formato quadrado, arredondado ou oval, com cores e intensidade ajustáveis e preview ao vivo.
+- **Estilo**, com a identidade visual preto e rosa:
+  - *Redact bar:* bloco preto com borda rosa e β.
+  - *Pink mosaic:* mosaico puxado para o rosa.
+  - *Scanline blur:* blur forte com linhas de CRT por cima.
+  - *Glitch:* faixas deslocadas, animado.
+  - *ASCII:* blocos de sombra ░▒▓.
+  - *β Stamp:* adesivo rosa com o β e um texto curto.
+
+  O formato pode ser quadrado, arredondado ou oval, e cor base, cor de destaque e intensidade são ajustáveis, com preview ao vivo. Configurações com os estilos antigos são convertidas automaticamente.
 - **Detecção:** sensibilidade, verificações por segundo, margem em volta da região e quais monitores proteger.
+
+## Identidade visual
+
+Preto e rosa, com cara de terminal. O β atravessado pela tarja rosa é o símbolo; o rosa só marca o que está ativo ou censurado. As fontes (Chakra Petch, JetBrains Mono e Silkscreen, licença OFL) ficam em `src/beta_blocker/assets/fonts` e vão dentro do executável. O tema do Qt está em `theme.py` e os estilos de censura em `brand_render.py`, que é usado pela tela e pelo proxy.
 
 ## Como funciona
 

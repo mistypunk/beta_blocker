@@ -14,6 +14,8 @@ import numpy as np
 from censor_core import Detection
 from censor_core.censor import expand_box
 
+from ..brand_render import BRAND_KINDS
+from ..brand_render import render as brand_render
 from ..config import Style
 
 
@@ -86,6 +88,9 @@ def _shape_mask(w: int, h: int, shape: str) -> np.ndarray | None:
 
 def render_region(roi: np.ndarray, style: Style) -> np.ndarray:
     """The styled replacement for one region (same size as `roi`)."""
+    if style.kind in BRAND_KINDS:
+        return brand_render(roi, style.kind, color=style.color, color2=style.color2,
+                            strength=style.block_size, text=style.sticker)
     h, w = roi.shape[:2]
     c1, c2 = hex_to_bgr(style.color), hex_to_bgr(style.color2)
     size = max(2, int(style.block_size))

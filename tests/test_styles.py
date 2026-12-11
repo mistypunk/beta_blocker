@@ -12,8 +12,17 @@ def snapshot():
     return np.random.default_rng(0).integers(0, 256, (120, 90, 3), dtype=np.uint8)
 
 
-@pytest.mark.parametrize("kind", ["pixelate", "blur"])
+def test_mosaic_keeps_one_color_per_cell(snapshot):
+    patch = make_patch(snapshot, Style(kind="mosaic", block_size=18))
+    arr = np.frombuffer(patch.constBits(), np.uint8, patch.sizeInBytes()).reshape(120, patch.bytesPerLine())
+    colors = {tuple(px) for px in arr[:, : 90 * 3].reshape(-1, 3)}
+    assert len(colors) < 100            # noise had ~10k distinct colors
+
+
+@pytest.mark.parametrize("kind", ["scanline"])
 def test_patch_hides_detail(snapshot, kind):
+    """Smoothing styles. Glitch and ASCII add edges on purpose; their privacy is checked
+    by edge correlation in test_brand_render."""
     patch = make_patch(snapshot, Style(kind=kind, block_size=18))
     assert (patch.width(), patch.height()) == (90, 120)
     ptr = patch.constBits()
@@ -23,8 +32,9 @@ def test_patch_hides_detail(snapshot, kind):
 
 
 def test_no_patch_for_flat_styles(snapshot):
-    assert make_patch(snapshot, Style(kind="solid")) is None
-    assert make_patch(None, Style(kind="pixelate")) is None
+    assert make_patch(snapshot, Style(kind="redact")) is None
+    assert make_patch(snapshot, Style(kind="stamp")) is None
+    assert make_patch(None, Style(kind="mosaic")) is None
 
 
 @pytest.mark.parametrize("kind", STYLE_KINDS)

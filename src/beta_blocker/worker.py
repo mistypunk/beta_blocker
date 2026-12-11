@@ -28,7 +28,7 @@ from .capture import Monitor, ScreenGrabber
 from .config import Settings, Style
 from .motion import COVER_GAP
 from .overlay import RegionView
-from .styles import make_patch, needs_content
+from .styles import is_animated, make_patch, needs_content
 from .tracker import RegionTracker
 
 log = logging.getLogger(__name__)
@@ -177,11 +177,13 @@ class DetectionWorker(QThread):
     def _patch_for(self, region, style: Style):
         if not needs_content(style) or region.snapshot is None:
             return None
-        key = (style.kind, style.block_size)
+        # Animated styles get a new frame ~12 times per second.
+        tick = int(time.perf_counter() * 12) if is_animated(style) else 0
+        key = (style.kind, style.block_size, style.color, style.color2, tick)
         cached = self._patches.get(region.id)
         if cached and cached[0] == id(region.snapshot) and cached[1] == key:
             return cached[2]
-        patch = make_patch(region.snapshot, style)
+        patch = make_patch(region.snapshot, style, t=tick / 12)
         self._patches[region.id] = (id(region.snapshot), key, patch)
         return patch
 

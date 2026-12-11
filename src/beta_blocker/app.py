@@ -9,8 +9,8 @@ import signal
 import sys
 
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap, QScreen
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtGui import QScreen
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from censor_core import CensorEngine
 
@@ -19,7 +19,8 @@ from .capture import Monitor, list_monitors
 from .config import Settings, config_path, load_settings, save_settings
 from .overlay import OverlayWindow
 from .settings_window import SettingsWindow
-from .tray import app_icon
+from . import theme
+from .tray import make_tray
 from .winapi import exclude_from_capture
 from .worker import DetectionWorker
 
@@ -77,35 +78,25 @@ class BetaBlockerApp:
                                       overlay_window_ids={int(w.winId()) for w in self.overlays.values()})
         self.worker.regions_ready.connect(lambda idx, views: self.overlays[idx].set_regions(views))
 
-        self.tray = self._make_tray()
-        self.window = SettingsWindow(settings, active, quit_on_close=self.tray is None)
-        self.window.setWindowIcon(app_icon())
+        has_tray = QSystemTrayIcon.isSystemTrayAvailable()
+        self.window = SettingsWindow(settings, active, quit_on_close=not has_tray)
         self.window.settings_changed.connect(self.apply)
         self.window.quit_requested.connect(qt_app.quit)
         qt_app.aboutToQuit.connect(self.shutdown)
 
+        self.tray = self._make_tray()
         self.worker.start()
         if open_settings or self.tray is None:
             self.show_settings()
+        else:
+            n = len(settings.classes)
+            self.tray.announce(f"Covering {n} part{'s' if n != 1 else ''} on {len(active)} "
+                               f"monitor{'s' if len(active) != 1 else ''}. Click the tray icon to change.")
 
-    def _make_tray(self) -> QSystemTrayIcon | None:
-        if not QSystemTrayIcon.isSystemTrayAvailable():
+    def _make_tray(self):
+        tray = make_tray(self.qt_app, self.window, self.settings.paused, self._toggle_pause)
+        if tray is None:
             log.info("no system tray available; the settings window stays open")
-            return None
-        tray = QSystemTrayIcon(app_icon(self.settings.paused))
-        tray.setToolTip("Beta Blocker")
-        menu = QMenu()
-        menu.addAction("Settings…", self.show_settings)
-        self._pause_action = QAction("Pause", menu, checkable=True, checked=self.settings.paused)
-        self._pause_action.toggled.connect(self._toggle_pause)
-        menu.addAction(self._pause_action)
-        menu.addSeparator()
-        menu.addAction("Quit", self.qt_app.quit)
-        tray.setContextMenu(menu)
-        tray.activated.connect(
-            lambda reason: self.show_settings() if reason == QSystemTrayIcon.ActivationReason.Trigger else None
-        )
-        tray.show()
         return tray
 
     def show_settings(self) -> None:
@@ -122,10 +113,7 @@ class BetaBlockerApp:
         for win in self.overlays.values():
             win.set_style(copy.deepcopy(settings.style))
         if self.tray is not None:
-            self.tray.setIcon(app_icon(settings.paused))
-            self.tray.setToolTip("Beta Blocker (paused)" if settings.paused else "Beta Blocker")
-            if self._pause_action.isChecked() != settings.paused:
-                self._pause_action.setChecked(settings.paused)
+            self.tray.update_paused(settings.paused)
         self._save_timer.start()
 
     def _save(self) -> None:
@@ -163,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     qt_app = QApplication(sys.argv[:1])
     qt_app.setApplicationName("Beta Blocker")
     qt_app.setQuitOnLastWindowClosed(False)
-    qt_app.setWindowIcon(app_icon())
+    theme.apply(qt_app)
 
     app = BetaBlockerApp(qt_app, settings, monitors, open_settings=args.settings or not existed)
     if not existed:

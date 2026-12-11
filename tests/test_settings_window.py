@@ -27,9 +27,9 @@ def test_preset_and_checkbox_edit_classes(qapp):
 
 def test_style_changes_emit(qapp):
     win, seen = make(qapp)
-    win._kind.setCurrentIndex(win._kind.findData("sticker"))
+    win._kind.setCurrentIndex(win._kind.findData("stamp"))
     win._sticker.setCurrentText("NOPE")
-    assert seen[-1].style.kind == "sticker" and seen[-1].style.sticker == "NOPE"
+    assert seen[-1].style.kind == "stamp" and seen[-1].style.sticker == "NOPE"
 
 
 def test_monitor_selection(qapp):
@@ -55,3 +55,13 @@ def test_proxy_mode_has_proxy_options_and_no_monitors(qapp):
     win._video.setChecked(False)
     assert seen[-1].fail_open is True and seen[-1].censor_video is False
     assert seen[-1].monitors is None
+
+
+def test_status_pill_follows_state(qapp):
+    win, _ = make(qapp)
+    assert win._pill.text() == "ARMED"
+    win.set_paused(True)
+    assert win._pill.text() == "PAUSED"
+    win.set_paused(False)
+    win._set_classes(frozenset())
+    assert win._pill.text() == "IDLE"
