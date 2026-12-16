@@ -15,10 +15,15 @@ jobs:
       matrix:
         include:
           - os: windows-latest
+            built: dist/BetaBlocker.exe
             artifact: dist/BetaBlocker.exe
           # Oldest supported runner: the binary only needs this glibc or newer.
           - os: ubuntu-22.04
-            artifact: dist/beta-blocker
+            built: dist/beta-blocker
+            artifact: dist/beta-blocker-linux-x86_64
+          - os: macos-14
+            built: dist/beta-blocker
+            artifact: dist/beta-blocker-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -50,9 +55,14 @@ jobs:
       - name: Build
         run: python packaging/build.py
 
+      - name: Name the binary
+        if: matrix.built != matrix.artifact
+        shell: bash
+        run: mv "${{ matrix.built }}" "${{ matrix.artifact }}"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: beta-blocker-${{ runner.os }}
+          name: beta-blocker-${{ matrix.os }}
           path: ${{ matrix.artifact }}
 
       - name: Attach to release
