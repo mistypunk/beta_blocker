@@ -28,11 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The repository uses SHA-256 objects, which actions/checkout cannot fetch; plain git clone can.
       - name: Check out censor-core
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository_owner }}/censorship_model
-          path: censorship_model
+        shell: bash
+        run: git clone --depth 1 "https://github.com/${{ github.repository_owner }}/censorship_model" censorship_model
 
       - uses: actions/setup-python@v5
         with:
