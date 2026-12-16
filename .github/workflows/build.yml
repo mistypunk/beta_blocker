@@ -21,7 +21,7 @@ jobs:
           - os: ubuntu-22.04
             built: dist/beta-blocker
             artifact: dist/beta-blocker-linux-x86_64
-          - os: macos-14
+          - os: macos-latest
             built: dist/beta-blocker
             artifact: dist/beta-blocker-macos-arm64
     runs-on: ${{ matrix.os }}
