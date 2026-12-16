@@ -1,87 +1,87 @@
 # Beta Blocker
 
-Censura nudez em imagens e vídeos antes de você vê-los. Tudo roda localmente, na CPU, sem enviar nada para a internet.
+Censors nudity in images and videos before you see them. Everything runs locally on the CPU; nothing is sent over the internet.
 
-O Beta Blocker tem dois modos, que podem ser usados juntos:
+Beta Blocker has two modes, which can be used together:
 
-- **Proxy:** um proxy local (mitmproxy) intercepta as imagens e os vídeos que chegam por HTTP/HTTPS, cobre as áreas detectadas e entrega o arquivo já censurado ao navegador ou ao app.
-- **Tela:** captura a tela, detecta nudez e cobre as regiões com uma janela transparente, sempre no topo, que deixa os cliques passarem. Funciona em qualquer programa.
+- **Proxy:** a local proxy (mitmproxy) intercepts images and videos delivered over HTTP/HTTPS, covers the detected areas and hands the already-censored file to the browser or app.
+- **Screen:** captures the screen, detects nudity and covers the regions with a transparent, always-on-top, click-through overlay. Works with any program.
 
-A detecção usa o modelo [NudeNet](https://github.com/notAI-tech/NudeNet) por meio do pacote [`censor_core`](https://github.com/mistypunk/censorship_model).
+Detection uses the [NudeNet](https://github.com/notAI-tech/NudeNet) model through the [`censor_core`](https://github.com/mistypunk/censorship_model) package.
 
 ## Download
 
-Baixe o executável da sua plataforma na [página de releases](https://github.com/mistypunk/beta_blocker/releases/latest):
+Get the binary for your platform from the [latest release](https://github.com/mistypunk/beta_blocker/releases/latest):
 
-| Sistema | Arquivo |
+| System | File |
 |---|---|
 | Windows | `BetaBlocker.exe` |
 | Linux (X11) | `beta-blocker-linux-x86_64` |
 | macOS (Apple Silicon) | `beta-blocker-macos-arm64` |
 
-Requisitos:
+Requirements:
 
-- [`ffmpeg`](https://ffmpeg.org/download.html) no `PATH`, para censurar vídeos.
-- Linux: `chmod +x beta-blocker-linux-x86_64` antes de executar.
-- Binários sem assinatura podem disparar avisos (SmartScreen no Windows, Gatekeeper no macOS: clique com o botão direito > Abrir).
-- O Windows e o macOS ainda não foram testados em máquina real.
+- [`ffmpeg`](https://ffmpeg.org/download.html) on the `PATH`, to censor videos.
+- Linux and macOS: `chmod +x <file>` before running.
+- Unsigned binaries may trigger warnings (SmartScreen on Windows; on macOS, right-click > Open).
+- Windows and macOS builds have not yet been tested on real machines.
 
-## Uso
+## Usage
 
 ```bash
-beta-blocker                 # bandeja + janela de configurações; proxy em 127.0.0.1:8899
-beta-blocker --headless      # só o proxy, sem interface
-beta-blocker --install-ca    # gera a CA local e tenta confiar nela
-beta-blocker --system-proxy  # configura o proxy do sistema enquanto roda (Windows, GNOME)
-beta-blocker --port 9000     # outra porta
-beta-blocker-screen          # apenas o modo tela
+beta-blocker                 # tray + settings window; proxy on 127.0.0.1:8899
+beta-blocker --headless      # proxy only, no UI
+beta-blocker --install-ca    # generate the local CA and try to trust it
+beta-blocker --system-proxy  # set the system proxy while running (Windows, GNOME)
+beta-blocker --port 9000     # use another port
+beta-blocker-screen          # screen mode only
 ```
 
-Configuração do proxy:
+Proxy setup:
 
-1. **Confie na CA local** com `--install-ca` (ou importe `~/.config/beta-blocker/mitm/mitmproxy-ca-cert.pem`). Sem isso o HTTPS dá erro de certificado. A chave da CA fica só na sua máquina: não a compartilhe.
-2. **Aponte o navegador/app para o proxy** (`127.0.0.1:8899`), ou use `--system-proxy`.
+1. **Trust the local CA** with `--install-ca` (or import `~/.config/beta-blocker/mitm/mitmproxy-ca-cert.pem`). Without it, HTTPS fails with certificate errors. The CA key stays on your machine; never share it.
+2. **Point your browser/app at the proxy** (`127.0.0.1:8899`), or use `--system-proxy`.
 
-Todas as opções (classes a censurar, estilo, sensibilidade, monitores) ficam na janela de configurações e valem na hora. O arquivo fica em `~/.config/beta-blocker/config.json` (Linux), `%APPDATA%\beta-blocker\config.json` (Windows) ou `~/Library/Application Support/beta-blocker` (macOS).
+All options (classes to censor, style, sensitivity, monitors) live in the settings window and apply immediately. The config file is `~/.config/beta-blocker/config.json` on Linux, `%APPDATA%\beta-blocker\config.json` on Windows and `~/Library/Application Support/beta-blocker` on macOS.
 
-Estilos de censura: *Redact bar*, *Pink mosaic*, *Scanline blur*, *Glitch*, *ASCII* e *β Stamp*.
+Censor styles: *Redact bar*, *Pink mosaic*, *Scanline blur*, *Glitch*, *ASCII* and *β Stamp*.
 
-### Linux: proxy transparente, sem configurar o navegador
+### Linux: transparent proxy, no browser configuration
 
 ```bash
-sudo scripts/transparent.sh install   # configuração única: grupo, helper de firewall e sudoers restrito
+sudo scripts/transparent.sh install   # one-time setup: group, firewall helper, restricted sudoers entry
 beta-blocker --install-ca
 ```
 
-Com isso, ao abrir o app todo o tráfego HTTP/HTTPS da máquina passa pelo proxy; ao sair, o redirecionamento é removido. Um watchdog desfaz as regras se o app for morto. Para remover tudo: `sudo scripts/transparent.sh uninstall`.
+While the app is running, all HTTP/HTTPS traffic on the machine goes through the proxy; on exit the redirect is removed. A watchdog removes the rules if the app is killed. To remove everything: `sudo scripts/transparent.sh uninstall`.
 
-## Limitações
+## Limitations
 
-- Vídeos são baixados e reprocessados por inteiro antes de tocar (padrão: até 200 MB). Streaming adaptativo em fMP4 (DASH) não é suportado.
-- Arquivos que não podem ser analisados são bloqueados (HTTP 451) por padrão; há uma opção para deixá-los passar.
-- Apps com *certificate pinning* recusam a CA. Esses hosts passam a ser ignorados automaticamente e não são censurados.
-- O proxy só vê tráfego HTTP(S): `data:`/`blob:`, chamadas de vídeo e conteúdo em cache não passam por ele.
-- Modo tela: requer X11 no Linux (Wayland não é suportado).
-- `--system-proxy` e o proxy transparente só existem no Windows/GNOME e no Linux, respectivamente. No macOS, configure o proxy à mão.
+- Videos are downloaded and reprocessed in full before playback (default limit: 200 MB). Adaptive fMP4 streaming (DASH) is not supported.
+- Files that cannot be analyzed are blocked (HTTP 451) by default; an option lets them through.
+- Apps using certificate pinning reject the CA. Those hosts are automatically bypassed and not censored.
+- The proxy only sees HTTP(S) traffic: `data:`/`blob:` URIs, video calls and cached content do not pass through it.
+- Screen mode requires X11 on Linux (Wayland is not supported).
+- `--system-proxy` is available on Windows/GNOME only, and the transparent proxy on Linux only. On macOS, configure the proxy manually.
 
-## Desenvolvimento
+## Development
 
 ```bash
 python -m venv .venv
-.venv/bin/pip install -e ../censorship_model      # repositório censorship_model ao lado deste
+.venv/bin/pip install -e ../censorship_model      # censorship_model checked out next to this repo
 .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest -q
 ```
 
-Para gerar o executável da sua plataforma:
+To build a binary for your platform:
 
 ```bash
 .venv/bin/pip install pyinstaller
-.venv/bin/python packaging/build.py               # saída em dist/
+.venv/bin/python packaging/build.py               # output in dist/
 ```
 
-Os binários oficiais são gerados pelo GitHub Actions (`.github/workflows/build.yml`) a cada tag `v*` e anexados à release. Detalhes de arquitetura estão em [`CLAUDE.md`](CLAUDE.md).
+Official binaries are built by GitHub Actions (`.github/workflows/build.yml`) on every `v*` tag and attached to the release. Architecture notes are in [`CLAUDE.md`](CLAUDE.md).
 
-## Licença
+## License
 
-[AGPL-3.0](LICENSE), herdada do NudeNet.
+[AGPL-3.0](LICENSE), inherited from NudeNet.

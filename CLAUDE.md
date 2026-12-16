@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Beta Blocker: desktop app (target: Windows .exe + Linux) that captures the screen, detects nudity with the sibling `censor_core` package (`../censorship_model`, NudeNet ONNX, CPU-only), and covers regions with an always-on-top, click-through overlay. Works across all apps (browser, Discord) because it operates on screen pixels. All code, comments, docstrings and messages are in English (professional tone); the README is in Portuguese. License AGPL-3.0 (inherited from NudeNet).
+Beta Blocker: desktop app (target: Windows .exe + Linux) that captures the screen, detects nudity with the sibling `censor_core` package (`../censorship_model`, NudeNet ONNX, CPU-only), and covers regions with an always-on-top, click-through overlay. Works across all apps (browser, Discord) because it operates on screen pixels. All code, comments, docstrings and messages are in English (professional tone); the README is in English. License AGPL-3.0 (inherited from NudeNet).
 
 ## Commands
 
